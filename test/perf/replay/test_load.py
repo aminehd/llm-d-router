@@ -8,6 +8,7 @@ the measurements taken from it.
 import os
 import unittest
 
+import experiment
 import load
 
 PROFILE = dict(rate=5.0, burst_rate=15.0, burst_start=10.0, burst_len=5.0,
@@ -95,6 +96,27 @@ class ReportingTests(unittest.TestCase):
     def test_failure_reasons_keep_distinct_causes_apart(self):
         self.assertNotEqual(load.normalize("client-timeout"),
                             load.normalize("upstream returned HTTP 500"))
+
+
+class EngineCounterTests(unittest.TestCase):
+    def test_a_counter_is_read_under_either_spelling(self):
+        # prometheus_client appends _total, so which spelling an engine
+        # publishes depends on the frontend that registered the counter.
+        suffixed = 'vllm:nixl_num_kv_expired_reqs_total{engine="0"} 18.0'
+        bare = 'vllm:nixl_num_kv_expired_reqs{engine="0"} 18.0'
+        for text in (suffixed, bare):
+            found = experiment.engine_counters(text)
+            self.assertEqual(found.get("vllm:nixl_num_kv_expired_reqs"), 18.0)
+
+    def test_the_created_gauge_is_not_read_as_the_counter(self):
+        text = 'vllm:nixl_num_kv_expired_reqs_created{engine="0"} 1.79e+09'
+        self.assertNotIn("vllm:nixl_num_kv_expired_reqs",
+                         experiment.engine_counters(text))
+
+    def test_declined_expired_reads_is_collected(self):
+        text = 'vllm:nixl_num_declined_expired_reads_total{engine="0"} 18.0'
+        found = experiment.engine_counters(text)
+        self.assertEqual(found.get("vllm:nixl_num_declined_expired_reads"), 18.0)
 
 
 if __name__ == "__main__":

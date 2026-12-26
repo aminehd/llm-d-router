@@ -22,12 +22,25 @@ ENGINE_FIELDS = ("vllm:prompt_tokens_total", "vllm:generation_tokens_total",
                  "vllm:num_preemptions_total",
                  "vllm:request_success_total",
                  # The prefill engine counts the requests whose KV blocks
-                 # expired before the decode engine read them, and the decode
-                 # engine counts the notifications that arrived for a request
-                 # it had already dropped. vLLM reports both only with the
-                 # NixlConnector, and only from the release that added them.
-                 "vllm:nixl_num_kv_expired_reqs_total",
+                 # expired before the decode engine read them. The decode
+                 # engine counts the reads it declined because the lease had
+                 # expired, and the notifications that arrived for a request it
+                 # had already dropped. vLLM reports these only with the
+                 # NixlConnector, and only from the release that added each.
+                 "vllm:nixl_num_kv_expired_reqs",
+                 "vllm:nixl_num_declined_expired_reads",
                  "vllm:nixl_num_notifications_after_expiry")
+
+
+def spellings(field):
+    """Both names a counter can carry.
+
+    prometheus_client appends _total to a counter, so which spelling an engine
+    publishes depends on the frontend that registered it. Reading one spelling
+    reports a counter that is present as absent.
+    """
+    base = field[:-len("_total")] if field.endswith("_total") else field
+    return (base, base + "_total")
 
 
 def scrape(url):
@@ -54,8 +67,10 @@ def engine_counters(text):
     found = {}
     for line in text.splitlines():
         for field in ENGINE_FIELDS:
-            if line.startswith(field + "{") or line.startswith(field + " "):
-                found[field] = found.get(field, 0.0) + float(line.rsplit(None, 1)[1])
+            for name in spellings(field):
+                if line.startswith(name + "{") or line.startswith(name + " "):
+                    found[field] = found.get(field, 0.0) + float(line.rsplit(None, 1)[1])
+                    break
     return found
 
 

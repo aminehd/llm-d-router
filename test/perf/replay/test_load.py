@@ -98,6 +98,39 @@ class ReportingTests(unittest.TestCase):
                             load.normalize("upstream returned HTTP 500"))
 
 
+class ClassifyTests(unittest.TestCase):
+    @staticmethod
+    def rec(done=None, tokens=0):
+        return {"done": done, "tokens": tokens}
+
+    def test_a_response_with_tokens_is_served(self):
+        served, empty, failed = load.classify([self.rec(done=0.5, tokens=50)])
+        self.assertEqual((len(served), len(empty), len(failed)), (1, 0, 0))
+
+    def test_a_response_with_no_tokens_is_not_served(self):
+        # A declined expired read closes cleanly and returns nothing, so the
+        # transport reports success for a request that was never answered.
+        served, empty, failed = load.classify([self.rec(done=0.02, tokens=0)])
+        self.assertEqual((len(served), len(empty), len(failed)), (0, 1, 0))
+
+    def test_a_request_that_never_completed_is_failed(self):
+        served, empty, failed = load.classify([self.rec(done=None, tokens=0)])
+        self.assertEqual((len(served), len(empty), len(failed)), (0, 0, 1))
+
+    def test_every_record_lands_in_exactly_one_bucket(self):
+        records = [self.rec(done=0.5, tokens=50), self.rec(done=0.02, tokens=0),
+                   self.rec(done=None, tokens=0), self.rec(done=0.7, tokens=1)]
+        served, empty, failed = load.classify(records)
+        self.assertEqual(len(served) + len(empty) + len(failed), len(records))
+
+    def test_an_empty_response_stays_out_of_the_latency_percentiles(self):
+        # An empty response returns fast, so including it would let a build
+        # that starves more requests report a lower p50.
+        records = [self.rec(done=1.0, tokens=50), self.rec(done=0.01, tokens=0)]
+        served, _, _ = load.classify(records)
+        self.assertEqual([r["done"] for r in served], [1.0])
+
+
 class EngineCounterTests(unittest.TestCase):
     def test_a_counter_is_read_under_either_spelling(self):
         # prometheus_client appends _total, so which spelling an engine

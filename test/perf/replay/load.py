@@ -117,25 +117,50 @@ def pct(values, q):
     return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
 
 
+def classify(records):
+    """Split records into the buckets the headline numbers are built from.
+
+    A request whose stream closed cleanly after zero tokens is not a failure
+    the transport can see, and it is not a request that was served either. The
+    starvation this runner measures shows up exactly there: a declined expired
+    read returns a well-formed empty response.
+
+    An empty response returns quickly because nothing was generated, so it
+    stays out of the latency and time-to-first-token percentiles. Counting it
+    there lets a build that starves more requests report a lower p50.
+
+    Returns (served, empty, failed).
+    """
+    served, empty, failed = [], [], []
+    for r in records:
+        if r["done"] is None:
+            failed.append(r)
+        elif r["tokens"] > 0:
+            served.append(r)
+        else:
+            empty.append(r)
+    return served, empty, failed
+
+
 def report(schedule, records, wall, args):
-    finished = [r for r in records if r["done"] is not None]
-    failed = [r for r in records if r["done"] is None]
-    ttfts = [r["ttft"] * 1000 for r in finished if r["ttft"] is not None]
-    lat = [r["done"] * 1000 for r in finished]
-    tokens = sum(r["tokens"] for r in finished)
+    served, empty, failed = classify(records)
+    ttfts = [r["ttft"] * 1000 for r in served if r["ttft"] is not None]
+    lat = [r["done"] * 1000 for r in served]
+    tokens = sum(r["tokens"] for r in served)
 
     print()
     print(f"submitted            {len(schedule)}")
-    print(f"finished             {len(finished)}")
+    print(f"served               {len(served)}")
+    print(f"empty (200, 0 tok)   {len(empty)}")
     print(f"unfinished           {len(failed)}")
-    print(f"completion rate      {100.0 * len(finished) / max(1, len(schedule)):.1f}%")
+    print(f"completion rate      {100.0 * len(served) / max(1, len(schedule)):.1f}%")
     if ttfts:
         print(f"TTFT (ms)            p50 {pct(ttfts, .50):8.1f}  "
               f"p90 {pct(ttfts, .90):8.1f}  p99 {pct(ttfts, .99):8.1f}")
     if lat:
         print(f"latency (ms)         p50 {pct(lat, .50):8.1f}  "
               f"p90 {pct(lat, .90):8.1f}  p99 {pct(lat, .99):8.1f}")
-    print(f"throughput           {len(finished) / wall:.2f} req/s   "
+    print(f"throughput           {len(served) / wall:.2f} req/s   "
           f"{tokens / wall:.1f} output tok/s")
 
     lateness = [r["late"] * 1000 for r in records if r.get("late") is not None]

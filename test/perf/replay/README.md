@@ -33,9 +33,13 @@ build means checking it out and running `up` again. The schedule is fixed by
 
 ## What a run reports
 
-`load.py` reports what the client saw: how many of the submitted requests ever
-finished, TTFT, latency and throughput. The completion rate is the headline
-number for a starvation bug, because a starved request never returns at all.
+`load.py` reports what the client saw, in three buckets: `served` for a
+response that carried tokens, `empty` for a response that closed cleanly with
+none, and `unfinished` for a request that never completed. TTFT, latency and
+throughput cover the served requests only, since an empty response returns as
+soon as the engine declines the read and would otherwise lower the percentiles
+of the build that starved it. The completion rate counts served requests, so a
+request answered with nothing counts against it.
 
 `experiment.py` adds the router's own accounting around the run:
 
@@ -43,13 +47,16 @@ number for a starvation bug, because a starved request never returns at all.
   requests the gate dropped because their lease ran out while they waited.
 - Per-engine KV counters, including `vllm:nixl_xfer_time_seconds_count`, which
   counts KV transfers and so confirms the request was disaggregated at all.
-- `vllm:nixl_num_kv_expired_reqs_total` on the prefill engine, the requests
-  whose KV blocks expired before the decode engine read them, alongside
-  `vllm:nixl_num_notifications_after_expiry` on the decode engine. A counter
-  the engine does not publish reads as `not published` rather than as zero,
-  because an engine reporting no expiries and an engine reporting nothing are
-  different results. Raising the prefill engine's `kv_lease_duration` is what a
-  rising expiry count calls for.
+- `vllm:nixl_num_kv_expired_reqs` on the prefill engine, the requests whose KV
+  blocks expired before the decode engine read them, alongside
+  `vllm:nixl_num_declined_expired_reads` and
+  `vllm:nixl_num_notifications_after_expiry` on the decode engine. Each is read
+  under both its bare name and its `_total` form, because a counter carries the
+  suffix only in the frontends that register it through `prometheus_client`. A
+  counter the engine does not publish reads as `not published` rather than as
+  zero, because an engine reporting no expiries and an engine reporting nothing
+  are different results. Raising the prefill engine's `kv_lease_duration` is
+  what a rising expiry count calls for.
 
 ## Load shape
 
